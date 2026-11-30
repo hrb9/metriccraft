@@ -173,6 +173,10 @@ impl Shell {
         prefs: Prefs,
         recovery: (Option<PathBuf>, Vec<RecoveryInfo>),
     ) -> Self {
+        let mut prefs = prefs;
+        if prefs.language == Lang::Hebrew && !Lang::hebrew_font_available() {
+            prefs.language = Lang::English;
+        }
         i18n::set_language(prefs.language);
         let commands = engine.commands();
         let snap = engine.snapshot();
@@ -668,9 +672,10 @@ impl Shell {
                     }
                     ui.separator();
                     for tab in self.tabs() {
-                        let r = icons::a11y_label(
+                        let r = icons::a11y_label_selected(
                             ui.selectable_value(&mut self.tab, tab, tab.label().show()),
                             egui::WidgetType::SelectableLabel,
+                            self.tab == tab,
                             tab.label().text(),
                         );
                         if self.keytips.level == Some(keys::Level::Tabs) {
@@ -683,14 +688,16 @@ impl Shell {
                     ui.horizontal(|ui| {
                         i18n::str_label(ui, Str::AppTheme, |r| r);
                         let mut mode = self.prefs.theme;
-                        icons::a11y_label(
+                        icons::a11y_label_selected(
                             ui.selectable_value(&mut mode, Mode::Light, Str::ThemeLight.show()),
                             egui::WidgetType::SelectableLabel,
+                            mode == Mode::Light,
                             Str::ThemeLight.text(),
                         );
-                        icons::a11y_label(
+                        icons::a11y_label_selected(
                             ui.selectable_value(&mut mode, Mode::Dark, Str::ThemeDark.show()),
                             egui::WidgetType::SelectableLabel,
+                            mode == Mode::Dark,
                             Str::ThemeDark.text(),
                         );
                         if mode != self.prefs.theme {
@@ -700,13 +707,14 @@ impl Shell {
                         i18n::str_label(ui, Str::Language, |r| r);
                         let mut lang = self.prefs.language;
                         for &choice in Lang::available() {
-                            icons::a11y_label(
+                            icons::a11y_label_selected(
                                 ui.selectable_value(
                                     &mut lang,
                                     choice,
                                     choice.display_name().show(),
                                 ),
                                 egui::WidgetType::SelectableLabel,
+                                lang == choice,
                                 choice.display_name().text(),
                             );
                         }
@@ -1067,9 +1075,10 @@ impl Shell {
                     for page in &snap.doc.report.pages {
                         let on = current.as_deref() == Some(page.id.as_str());
                         let shown = i18n::visual_rtl(&page.name);
-                        if icons::a11y_label(
+                        if icons::a11y_label_selected(
                             ui.selectable_label(on, shown),
                             egui::WidgetType::SelectableLabel,
+                            on,
                             &page.name,
                         )
                         .clicked()
@@ -1114,18 +1123,20 @@ impl Shell {
         }
         let pct = format!("{pct:.0}");
         ui.label(Str::Percent.fill(&[&pct]));
-        if icons::a11y_label(
+        if icons::a11y_label_selected(
             ui.selectable_label(*z == Zoom::FitWidth, Str::FitWidth.show()),
             egui::WidgetType::SelectableLabel,
+            *z == Zoom::FitWidth,
             Str::FitWidth.text(),
         )
         .clicked()
         {
             *z = Zoom::FitWidth;
         }
-        if icons::a11y_label(
+        if icons::a11y_label_selected(
             ui.selectable_label(*z == Zoom::FitPage, Str::FitPage.show()),
             egui::WidgetType::SelectableLabel,
+            *z == Zoom::FitPage,
             Str::FitPage.text(),
         )
         .clicked()
@@ -1205,7 +1216,7 @@ impl Shell {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.set_max_width(360.0);
                         let color = if toast.error { t.danger } else { t.warning };
-                        ui.label(RichText::new(toast.text.as_str()).color(color));
+                        i18n::wrapped_data_label(ui, &toast.text, |r| r.color(color));
                         if icons::a11y_label(
                             ui.small_button(Str::Dismiss.show()),
                             egui::WidgetType::Button,
@@ -1485,7 +1496,8 @@ fn is_valid_font_bytes(bytes: &[u8]) -> bool {
         let mut fonts =
             egui::epaint::text::Fonts::new(egui::epaint::text::TextOptions::default(), defs);
         let font_id = egui::FontId::proportional(14.0);
-        fonts.has_glyphs(&font_id, "עברית")
+        // Require all 27 Hebrew letters so partial-coverage fonts cannot produce missing-glyph boxes.
+        fonts.has_glyphs(&font_id, "אבגדהוזחטיךכלםמןנסעףפץצקרשת")
     }))
     .unwrap_or(false)
 }
@@ -1670,6 +1682,141 @@ mod tests {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    struct TempDirGuard(std::path::PathBuf);
+
+    #[cfg(not(target_arch = "wasm32"))]
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn build_minimal_ttf(chars: &str) -> Vec<u8> {
+        let mut cps: Vec<u32> = chars.chars().map(|c| c as u32).collect();
+        cps.sort_unstable();
+        cps.dedup();
+        let num_glyphs = u16::try_from(cps.len() + 1).expect("glyph count fits u16");
+
+        let mut head = vec![0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        head[36..44].copy_from_slice(&[0u8; 8]);
+        head[44..46].copy_from_slice(&1000u16.to_be_bytes());
+        head[46..48].copy_from_slice(&1000u16.to_be_bytes());
+
+        let mut hhea = vec![0u8; 36];
+        hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        hhea[4..6].copy_from_slice(&800i16.to_be_bytes());
+        hhea[6..8].copy_from_slice(&(-200i16).to_be_bytes());
+        hhea[34..36].copy_from_slice(&num_glyphs.to_be_bytes());
+
+        let mut maxp = vec![0u8; 32];
+        maxp[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        maxp[4..6].copy_from_slice(&num_glyphs.to_be_bytes());
+
+        let mut hmtx = Vec::with_capacity(usize::from(num_glyphs) * 4);
+        for _ in 0..num_glyphs {
+            hmtx.extend_from_slice(&500u16.to_be_bytes());
+            hmtx.extend_from_slice(&0i16.to_be_bytes());
+        }
+
+        let loca = vec![0u8; (usize::from(num_glyphs) + 1) * 2];
+        let glyf = vec![0u8; 4];
+
+        // Build format 4 cmap with one segment per codepoint plus the 0xFFFF sentinel.
+        let seg_count = cps.len() + 1;
+        let seg_count_u16 = u16::try_from(seg_count).expect("seg count fits u16");
+        let seg_count_x2 = seg_count_u16 * 2;
+        let search_range = (1u16 << seg_count_u16.ilog2()) * 2;
+        let entry_selector = u16::try_from(seg_count_u16.ilog2()).expect("selector fits u16");
+        let range_shift = seg_count_x2 - search_range;
+        let subtable_len = u16::try_from(16 + seg_count * 8).expect("cmap len fits u16");
+
+        let mut cmap = Vec::new();
+        cmap.extend_from_slice(&0u16.to_be_bytes()); // version
+        cmap.extend_from_slice(&1u16.to_be_bytes()); // numTables
+        cmap.extend_from_slice(&3u16.to_be_bytes()); // platformID (Windows)
+        cmap.extend_from_slice(&1u16.to_be_bytes()); // encodingID (Unicode BMP)
+        cmap.extend_from_slice(&12u32.to_be_bytes()); // offset to subtable
+        cmap.extend_from_slice(&4u16.to_be_bytes()); // format 4
+        cmap.extend_from_slice(&subtable_len.to_be_bytes());
+        cmap.extend_from_slice(&0u16.to_be_bytes()); // language
+        cmap.extend_from_slice(&seg_count_x2.to_be_bytes());
+        cmap.extend_from_slice(&search_range.to_be_bytes());
+        cmap.extend_from_slice(&entry_selector.to_be_bytes());
+        cmap.extend_from_slice(&range_shift.to_be_bytes());
+        for &cp in &cps {
+            cmap.extend_from_slice(&u16::try_from(cp).expect("BMP").to_be_bytes());
+        }
+        cmap.extend_from_slice(&0xFFFFu16.to_be_bytes());
+        cmap.extend_from_slice(&0u16.to_be_bytes()); // reservedPad
+        for &cp in &cps {
+            cmap.extend_from_slice(&u16::try_from(cp).expect("BMP").to_be_bytes());
+        }
+        cmap.extend_from_slice(&0xFFFFu16.to_be_bytes());
+        for (idx, &cp) in cps.iter().enumerate() {
+            let gid = i32::try_from(idx + 1).expect("gid");
+            let delta = i16::try_from(gid - i32::try_from(cp).expect("cp")).expect("delta");
+            cmap.extend_from_slice(&delta.to_be_bytes());
+        }
+        cmap.extend_from_slice(&1i16.to_be_bytes());
+        for _ in 0..seg_count {
+            cmap.extend_from_slice(&0u16.to_be_bytes());
+        }
+
+        let mut tables: Vec<(&[u8; 4], Vec<u8>)> = vec![
+            (b"cmap", cmap),
+            (b"glyf", glyf),
+            (b"head", head),
+            (b"hhea", hhea),
+            (b"hmtx", hmtx),
+            (b"loca", loca),
+            (b"maxp", maxp),
+        ];
+        let num_tables = u16::try_from(tables.len()).expect("table count");
+        let mut out = Vec::new();
+        out.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        out.extend_from_slice(&num_tables.to_be_bytes());
+        out.extend_from_slice(&64u16.to_be_bytes());
+        out.extend_from_slice(&2u16.to_be_bytes());
+        out.extend_from_slice(&48u16.to_be_bytes());
+
+        let mut offset = 12 + tables.len() * 16;
+        for (tag, data) in &tables {
+            out.extend_from_slice(*tag);
+            out.extend_from_slice(&0u32.to_be_bytes());
+            out.extend_from_slice(&u32::try_from(offset).expect("offset").to_be_bytes());
+            out.extend_from_slice(&u32::try_from(data.len()).expect("len").to_be_bytes());
+            let padded = (data.len() + 3) & !3;
+            offset += padded;
+        }
+        for (_, data) in &mut tables {
+            out.extend_from_slice(data);
+            while out.len() % 4 != 0 {
+                out.push(0);
+            }
+        }
+        out
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn hebrew_font_validation_rejects_partial_hebrew_coverage() {
+        let partial = build_minimal_ttf("עברית");
+        assert!(
+            !is_valid_font_bytes(&partial),
+            "font covering only the 5 probe letters without the rest of the Hebrew alphabet must be rejected"
+        );
+        let full = build_minimal_ttf("אבגדהוזחטיךכלםמןנסעףפץצקרשת");
+        assert!(
+            is_valid_font_bytes(&full),
+            "font covering all 27 Hebrew letters must be accepted"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn hebrew_font_validation_skips_missing_and_invalid_files() {
         assert!(!is_valid_font_bytes(metriccraft_visuals::text::REGULAR));
@@ -1694,10 +1841,11 @@ mod tests {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
-        let dir = std::env::temp_dir().join(format!("metriccraft-bogus-font-{nanos}"));
-        std::fs::create_dir_all(&dir).expect("create temp font dir");
-        let bogus = dir.join("bogus.ttf");
-        let latin = dir.join("latin.ttf");
+        let dir =
+            TempDirGuard(std::env::temp_dir().join(format!("metriccraft-bogus-font-{nanos}")));
+        std::fs::create_dir_all(&dir.0).expect("create temp font dir");
+        let bogus = dir.0.join("bogus.ttf");
+        let latin = dir.0.join("latin.ttf");
         std::fs::write(&bogus, [0x00, 0x01, 0x00, 0x00, 0x00, 0x01]).expect("write bogus font");
         std::fs::write(&latin, metriccraft_visuals::text::REGULAR).expect("write latin font");
         let missing = "/nonexistent/path/metriccraft-missing.ttf";
@@ -1705,8 +1853,8 @@ mod tests {
         let latin_str = latin.to_string_lossy().into_owned();
         if let Some((_, host_hebrew)) = hebrew_fallback_font() {
             assert!(is_valid_font_bytes(host_hebrew.font.as_ref()));
-            let valid = dir.join("valid.ttf");
-            let second = dir.join("second.ttf");
+            let valid = dir.0.join("valid.ttf");
+            let second = dir.0.join("second.ttf");
             std::fs::write(&valid, host_hebrew.font.as_ref()).expect("write valid font");
             std::fs::write(&second, host_hebrew.font.as_ref()).expect("write second font");
             let valid_str = valid.to_string_lossy().into_owned();
@@ -1718,7 +1866,6 @@ mod tests {
                 ("Valid", &valid_str),
                 ("Second", &second_str),
             ]);
-            let _ = std::fs::remove_dir_all(&dir);
             assert_eq!(
                 loaded.as_ref().map(|(name, _)| *name),
                 Some("Valid"),
@@ -1730,7 +1877,6 @@ mod tests {
                 ("Bogus", &bogus_str),
                 ("LatinOnly", &latin_str),
             ]);
-            let _ = std::fs::remove_dir_all(&dir);
             assert!(
                 loaded.is_none(),
                 "missing, truncated, and glyphless candidates must all be rejected"
@@ -1782,6 +1928,113 @@ mod tests {
         assert_eq!(
             shell.status_text_for(Lang::English, None),
             (i18n::visual_rtl(err), err.to_owned())
+        );
+    }
+
+    fn collect_text_shapes_rec(shape: &egui::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+            egui::Shape::Vec(v) => {
+                for s in v {
+                    collect_text_shapes_rec(s, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn a11y_label_selected_preserves_selected_state() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            icons::a11y_label_selected(
+                ui.selectable_label(true, "נבחר"),
+                egui::WidgetType::SelectableLabel,
+                true,
+                "נבחר",
+            );
+            icons::a11y_label_selected(
+                ui.selectable_label(false, "אחר"),
+                egui::WidgetType::SelectableLabel,
+                false,
+                "אחר",
+            );
+        });
+        out.textures_delta.clear();
+        let update = out
+            .platform_output
+            .accesskit_update
+            .expect("accesskit update");
+        let selected_node = update
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some("נבחר"))
+            .map(|(_, n)| n.toggled());
+        let unselected_node = update
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some("אחר"))
+            .map(|(_, n)| n.toggled());
+        assert_eq!(selected_node, Some(Some(egui::accesskit::Toggled::True)));
+        assert_eq!(unselected_node, Some(Some(egui::accesskit::Toggled::False)));
+    }
+
+    #[test]
+    fn error_toast_reorders_hebrew_and_preserves_logical_a11y() {
+        let mut shell = Shell::new(
+            Engine::new(metriccraft_engine::App::new(), || {}),
+            Prefs::default(),
+            (None, Vec::new()),
+        );
+        let msg = "שגיאה בשאילתה מכירות 2026";
+        shell.toasts.push(Toast {
+            text: msg.to_owned(),
+            error: true,
+        });
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let t = Tokens::get(Mode::Light);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input.clone(), |ui| {
+            shell.show_toasts(ui, &t);
+        });
+        out.textures_delta.clear();
+        let has_a11y = |o: &egui::FullOutput| {
+            o.platform_output
+                .accesskit_update
+                .as_ref()
+                .is_some_and(|u| {
+                    u.nodes
+                        .iter()
+                        .any(|(_, n)| n.label() == Some(msg) || n.value() == Some(msg))
+                })
+        };
+        let mut seen_a11y = has_a11y(&out);
+        // `egui::Area` measures on its first pass before positioning/painting on the second.
+        out = ctx.run_ui(input, |ui| {
+            shell.show_toasts(ui, &t);
+        });
+        out.textures_delta.clear();
+        seen_a11y |= has_a11y(&out);
+        let mut painted = Vec::new();
+        for clipped in &out.shapes {
+            collect_text_shapes_rec(&clipped.shape, &mut painted);
+        }
+        let expected_visual = i18n::visual_rtl(msg);
+        assert!(
+            painted.iter().any(|s| s.contains(&expected_visual)),
+            "toast must display visually reordered Hebrew ({expected_visual:?}), got {painted:?}"
+        );
+        assert!(
+            seen_a11y,
+            "toast AccessKit label must remain logical Hebrew"
         );
     }
 }

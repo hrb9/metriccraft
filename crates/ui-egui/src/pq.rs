@@ -101,9 +101,15 @@ impl QueryEditor {
         egui::Panel::top("pq-ribbon").show(ui, |ui| {
             ui.horizontal(|ui| {
                 for (i, (label, _)) in TABS.iter().enumerate() {
-                    let r = ui.selectable_label(self.tab == i, label.show());
-                    if crate::icons::a11y_label(r, egui::WidgetType::SelectableLabel, label.text())
-                        .clicked()
+                    let selected = self.tab == i;
+                    let r = ui.selectable_label(selected, label.show());
+                    if crate::icons::a11y_label_selected(
+                        r,
+                        egui::WidgetType::SelectableLabel,
+                        selected,
+                        label.text(),
+                    )
+                    .clicked()
                     {
                         self.tab = i;
                     }
@@ -151,9 +157,11 @@ impl QueryEditor {
                         );
                 for (i, (shown_name, logical_name)) in names.enumerate() {
                     ui.horizontal(|ui| {
-                        if crate::icons::a11y_label(
-                            ui.selectable_label(i == selected, shown_name.as_str()),
+                        let is_selected = i == selected;
+                        if crate::icons::a11y_label_selected(
+                            ui.selectable_label(is_selected, shown_name.as_str()),
                             egui::WidgetType::SelectableLabel,
+                            is_selected,
                             &logical_name,
                         )
                         .clicked()

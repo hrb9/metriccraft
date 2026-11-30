@@ -183,7 +183,7 @@ impl Grid {
                 let v = col.value(row);
                 let failed = error(row, c);
                 let s = match &failed {
-                    Some(_) => Str::CellError.show(),
+                    Some(_) => Str::CellError.text().to_owned(),
                     None => text(&v, &format),
                 };
                 let y = body.top() + ROW * (i as f32 + 1.0);
@@ -194,9 +194,19 @@ impl Grid {
                 let cell = painter.with_clip_rect(rect.shrink(1.0).intersect(body));
                 if let Some(message) = failed {
                     let at = rect.left_center() + Vec2::new(PAD, 0.0);
-                    cell.text(at, Align2::LEFT_CENTER, s, font.clone(), t.danger);
-                    let er = ui.interact(rect, id.with(("error", row, c)), Sense::hover());
-                    er.on_hover_text(message);
+                    cell.text(
+                        at,
+                        Align2::LEFT_CENTER,
+                        crate::i18n::visual_rtl(&s),
+                        font.clone(),
+                        t.danger,
+                    );
+                    let er = crate::icons::a11y_label(
+                        ui.interact(rect, id.with(("error", row, c)), Sense::hover()),
+                        egui::WidgetType::Label,
+                        &message,
+                    );
+                    er.on_hover_text(crate::i18n::visual_rtl(&message));
                 } else if matches!(v, Value::Text(_) | Value::Boolean(_)) {
                     cell.text(
                         rect.left_center() + Vec2::new(PAD, 0.0),

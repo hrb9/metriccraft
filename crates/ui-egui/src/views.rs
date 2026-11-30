@@ -78,9 +78,10 @@ pub fn data_pane(
             egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
                 .show_header(ui, |ui| {
                     let on = picked.as_deref() == Some(table.name.as_str());
-                    if crate::icons::a11y_label(
+                    if crate::icons::a11y_label_selected(
                         ui.selectable_label(on, crate::i18n::visual_rtl(&table.name)),
                         egui::WidgetType::SelectableLabel,
+                        on,
                         &table.name,
                     )
                     .clicked()

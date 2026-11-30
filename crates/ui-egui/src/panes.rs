@@ -65,9 +65,10 @@ pub fn visualizations(
     ui.horizontal_wrapped(|ui| {
         for kind in VisualType::ALL {
             let on = selected.is_some_and(|v| v.kind == kind);
-            let r = crate::icons::a11y_label(
+            let r = crate::icons::a11y_label_selected(
                 ui.selectable_label(on, visual_name(kind).show()),
                 egui::WidgetType::SelectableLabel,
+                on,
                 visual_name(kind).text(),
             );
             if r.clicked() && !on {

@@ -203,14 +203,14 @@ pub fn ribbon_segment_for(lang: Lang, segment: &str) -> &'static str {
         return "";
     }
     match segment {
-        "File" => "קובץ",
-        "Home" => "בית",
-        "Insert" => "הוספה",
-        "Modeling" => "מידול",
-        "View" => "תצוגה",
-        "Help" => "עזרה",
-        "Column tools" => "כלי עמודה",
-        "Transform" => "המרה",
+        "File" => Str::TabFile.text_for(lang),
+        "Home" => Str::TabHome.text_for(lang),
+        "Insert" => Str::TabInsert.text_for(lang),
+        "Modeling" => Str::TabModeling.text_for(lang),
+        "View" => Str::TabView.text_for(lang),
+        "Help" => Str::TabHelp.text_for(lang),
+        "Column tools" => Str::TabColumnTools.text_for(lang),
+        "Transform" => Str::TabTransform.text_for(lang),
         "Power Query Editor: Home" => "עורך Power Query: בית",
         "Data" => "נתונים",
         "Queries" => "שאילתות",
@@ -642,26 +642,38 @@ fn wrap_paragraph_logical<'a>(
     if in_word {
         spans.push((word_start, paragraph.len()));
     }
-    let Some(&(mut line_start, mut line_end)) = spans.first() else {
+    let Some(first) = spans.first().copied() else {
         return vec![paragraph];
     };
-    let mut rows = Vec::new();
-    for &(span_start, span_end) in spans.iter().skip(1) {
-        let candidate = &paragraph[line_start..span_end];
-        let width = ctx.fonts_mut(|f| {
+    let measure = |start: usize, end: usize| -> f32 {
+        let Some(candidate) = paragraph.get(start..end) else {
+            return f32::INFINITY;
+        };
+        ctx.fonts_mut(|f| {
             f.layout_no_wrap(candidate.to_owned(), font_id.clone(), Default::default())
                 .rect
                 .width()
-        });
-        if width <= max_w {
-            line_end = span_end;
-        } else {
-            rows.push(&paragraph[line_start..line_end]);
-            line_start = span_start;
-            line_end = span_end;
+        })
+    };
+    let last_end = spans.last().map_or(first.1, |s| s.1);
+    let mut rows = Vec::new();
+    let mut idx = 0usize;
+    while let Some(&(line_start, fallback_end)) = spans.get(idx) {
+        if measure(line_start, last_end) <= max_w {
+            if let Some(row) = paragraph.get(line_start..last_end) {
+                rows.push(row);
+            }
+            break;
         }
+        let tail = spans.get(idx + 1..).unwrap_or(&[]);
+        let fit = tail.partition_point(|&(_, end)| measure(line_start, end) <= max_w);
+        let end_idx = idx + fit;
+        let line_end = spans.get(end_idx).map_or(fallback_end, |s| s.1);
+        if let Some(row) = paragraph.get(line_start..line_end) {
+            rows.push(row);
+        }
+        idx = end_idx + 1;
     }
-    rows.push(&paragraph[line_start..line_end]);
     rows
 }
 
@@ -771,7 +783,12 @@ pub fn wrapped_selectable_label_for(
     } else {
         egui::Button::selectable(selected, rich)
     };
-    crate::icons::a11y_label(ui.add(button), egui::WidgetType::SelectableLabel, logical)
+    crate::icons::a11y_label_selected(
+        ui.add(button),
+        egui::WidgetType::SelectableLabel,
+        selected,
+        logical,
+    )
 }
 
 /// Renders a **logical-order** wrapping selectable label for user data (queries, columns,

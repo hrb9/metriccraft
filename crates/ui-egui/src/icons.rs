@@ -292,6 +292,17 @@ pub fn a11y_label(r: egui::Response, typ: egui::WidgetType, label: &str) -> egui
     r
 }
 
+/// Sets `r`'s AccessKit label and selection state without adding a hover tooltip.
+pub fn a11y_label_selected(
+    r: egui::Response,
+    typ: egui::WidgetType,
+    selected: bool,
+    label: &str,
+) -> egui::Response {
+    r.widget_info(|| egui::WidgetInfo::selected(typ, r.enabled(), selected, label));
+    r
+}
+
 /// Gives `r` (a control showing a symbol or nothing) `accessible_label` for screen readers
 /// and `tooltip_label` as its hover tooltip.
 pub fn name_labeled(

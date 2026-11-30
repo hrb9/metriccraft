@@ -106,9 +106,11 @@ impl Palette {
                         if let Some(key) = c.shortcut {
                             text = format!("{text}    {key}");
                         }
-                        let r = crate::icons::a11y_label(
-                            ui.selectable_label(i == self.selected, text),
+                        let selected = i == self.selected;
+                        let r = crate::icons::a11y_label_selected(
+                            ui.selectable_label(selected, text),
                             egui::WidgetType::SelectableLabel,
+                            selected,
                             crate::i18n::command_label(c),
                         );
                         let r = if c.ribbon.is_empty() {
