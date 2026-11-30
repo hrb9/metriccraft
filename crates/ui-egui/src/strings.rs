@@ -378,7 +378,7 @@ impl Str {
             (Lang::Hebrew, Str::RecoveryFound) => "ניתן לשחזר עבודה שלא נשמרה מהפעלה קודמת: {}",
             (Lang::Hebrew, Str::RecoveryUnsaved) => "מסמך שמעולם לא נשמר",
             (Lang::Hebrew, Str::Recover) => "שחזור",
-            (Lang::Hebrew, Str::Discard) => "ביטול",
+            (Lang::Hebrew, Str::Discard) => "ויתור על השינויים",
             (Lang::Hebrew, Str::SaveFirst) => "לשמור שינויים ב-{} לפני הסגירה?",
             (Lang::Hebrew, Str::Save) => "שמירה",
             (Lang::Hebrew, Str::DontSave) => "לא לשמור",

@@ -1475,13 +1475,19 @@ fn is_valid_font_bytes(bytes: &[u8]) -> bool {
         "hebrew-probe".to_owned(),
         Arc::new(egui::FontData::from_owned(bytes.to_vec())),
     );
-    // Parse the full font through epaint's loader so truncated/corrupt faces are skipped instead
-    // of panicking during startup FontDefinitions initialization.
+    defs.families
+        .entry(egui::FontFamily::Proportional)
+        .or_default()
+        .push("hebrew-probe".to_owned());
+    // Parse the font through epaint and confirm it covers Hebrew glyphs so truncated,
+    // corrupt, or glyphless fallback candidates are skipped cleanly.
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _ =
-            egui::epaint::text::FontsImpl::new(egui::epaint::text::TextOptions::default(), defs);
+        let mut fonts =
+            egui::epaint::text::Fonts::new(egui::epaint::text::TextOptions::default(), defs);
+        let font_id = egui::FontId::proportional(14.0);
+        fonts.has_glyphs(&font_id, "עברית")
     }))
-    .is_ok()
+    .unwrap_or(false)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1527,7 +1533,7 @@ fn hebrew_fallback_font() -> Option<&'static (&'static str, Arc<egui::FontData>)
     static FONT: std::sync::OnceLock<Option<(&'static str, Arc<egui::FontData>)>> =
         std::sync::OnceLock::new();
     FONT.get_or_init(|| {
-        const CANDIDATES: [(&str, &str); 13] = [
+        const CANDIDATES: [(&str, &str); 15] = [
             (
                 "Arial Hebrew",
                 "/System/Library/Fonts/Supplemental/Arial Hebrew.ttf",
@@ -1543,8 +1549,16 @@ fn hebrew_fallback_font() -> Option<&'static (&'static str, Arc<egui::FontData>)
                 "/usr/share/fonts/truetype/noto/NotoSansHebrew-Regular.ttf",
             ),
             (
+                "Noto Sans Hebrew VF",
+                "/usr/share/fonts/truetype/noto/NotoSansHebrew[wdth,wght].ttf",
+            ),
+            (
                 "Noto Sans Hebrew Arch",
                 "/usr/share/fonts/noto/NotoSansHebrew-Regular.ttf",
+            ),
+            (
+                "Noto Sans Hebrew Arch VF",
+                "/usr/share/fonts/noto/NotoSansHebrew[wdth,wght].ttf",
             ),
             (
                 "Noto Sans Hebrew Nix",
@@ -1658,7 +1672,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn hebrew_font_validation_skips_missing_and_invalid_files() {
-        assert!(is_valid_font_bytes(metriccraft_visuals::text::REGULAR));
+        assert!(!is_valid_font_bytes(metriccraft_visuals::text::REGULAR));
         assert!(!is_valid_font_bytes(b""));
         assert!(!is_valid_font_bytes(b"not a font"));
         // Truncated SFNT header / truncated real font must be rejected so epaint cannot panic.
@@ -1683,27 +1697,45 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("metriccraft-bogus-font-{nanos}"));
         std::fs::create_dir_all(&dir).expect("create temp font dir");
         let bogus = dir.join("bogus.ttf");
-        let valid = dir.join("valid.ttf");
-        let second = dir.join("second.ttf");
+        let latin = dir.join("latin.ttf");
         std::fs::write(&bogus, [0x00, 0x01, 0x00, 0x00, 0x00, 0x01]).expect("write bogus font");
-        std::fs::write(&valid, metriccraft_visuals::text::REGULAR).expect("write valid font");
-        std::fs::write(&second, metriccraft_visuals::text::REGULAR).expect("write second font");
+        std::fs::write(&latin, metriccraft_visuals::text::REGULAR).expect("write latin font");
         let missing = "/nonexistent/path/metriccraft-missing.ttf";
         let bogus_str = bogus.to_string_lossy().into_owned();
-        let valid_str = valid.to_string_lossy().into_owned();
-        let second_str = second.to_string_lossy().into_owned();
-        let loaded = load_hebrew_fallback_font(&[
-            ("Missing", missing),
-            ("Bogus", &bogus_str),
-            ("Valid", &valid_str),
-            ("Second", &second_str),
-        ]);
-        let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(
-            loaded.as_ref().map(|(name, _)| *name),
-            Some("Valid"),
-            "missing and truncated candidates must be skipped and only the first valid candidate kept"
-        );
+        let latin_str = latin.to_string_lossy().into_owned();
+        if let Some((_, host_hebrew)) = hebrew_fallback_font() {
+            assert!(is_valid_font_bytes(host_hebrew.font.as_ref()));
+            let valid = dir.join("valid.ttf");
+            let second = dir.join("second.ttf");
+            std::fs::write(&valid, host_hebrew.font.as_ref()).expect("write valid font");
+            std::fs::write(&second, host_hebrew.font.as_ref()).expect("write second font");
+            let valid_str = valid.to_string_lossy().into_owned();
+            let second_str = second.to_string_lossy().into_owned();
+            let loaded = load_hebrew_fallback_font(&[
+                ("Missing", missing),
+                ("Bogus", &bogus_str),
+                ("LatinOnly", &latin_str),
+                ("Valid", &valid_str),
+                ("Second", &second_str),
+            ]);
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!(
+                loaded.as_ref().map(|(name, _)| *name),
+                Some("Valid"),
+                "missing, truncated, and glyphless candidates must be skipped and only the first valid Hebrew candidate kept"
+            );
+        } else {
+            let loaded = load_hebrew_fallback_font(&[
+                ("Missing", missing),
+                ("Bogus", &bogus_str),
+                ("LatinOnly", &latin_str),
+            ]);
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(
+                loaded.is_none(),
+                "missing, truncated, and glyphless candidates must all be rejected"
+            );
+        }
     }
 
     #[test]
